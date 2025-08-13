@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>睡眠スコア</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f3f4f6; --text: #1a202c; --card: white;
+      --btn: #4f46e5; --btn-hover: #4338ca;
+    }
+    .dark {
+      --bg: #1a202c; --text: #f7fafc; --card: #2d3748;
+      --btn: #6366f1; --btn-hover: #818cf8;
+    }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: sans-serif; padding: 20px;
+      transition: all 0.3s;
+    }
+    .container {
+      max-width: 800px; margin: auto;
+      background: var(--card); padding: 20px;
+      border-radius: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+      overflow-x: auto;
+    }
+    h1 { text-align: center; font-size: 1.5rem; margin-bottom: 20px; }
+    label { margin-top: 10px; display: block; }
+    input, select {
+      width: 100%; padding: 10px; font-size: 1rem;
+      margin-bottom: 10px; border-radius: 8px;
+    }
+    button {
+      width: 100%; background: var(--btn); color: white;
+      padding: 12px; border: none; border-radius: 8px;
+      font-size: 1rem; cursor: pointer; margin-top: 10px;
+    }
+    button:hover { background: var(--btn-hover); }
+    .score { text-align: center; margin-top: 20px; font-size: 1.2rem; }
+    .toggle-dark { text-align: right; font-size: 0.9rem; margin-bottom: 10px; }
+    table {
+      width: 100%; margin-top: 20px; border-collapse: collapse;
+      display: block; overflow-x: auto; white-space: nowrap;
+    }
+    th, td {
+      border: 1px solid #ccc; padding: 8px; text-align: center;
+    }
+    canvas { margin-top: 20px; max-width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="toggle-dark">
+    <label><input type="checkbox" id="darkToggle" /> ダークモード</label>
+  </div>
+
+  <div class="container">
+    <h1>睡眠スコア</h1>
+
+    <label>レム睡眠（分）</label>
+    <input type="number" id="remSleep" min="0" />
+
+    <label>コア睡眠（分）</label>
+    <input type="number" id="coreSleep" min="0" />
+
+    <label>深い睡眠（分）</label>
+    <input type="number" id="deepSleep" min="0" />
+
+    <label>覚醒時間（分）</label>
+    <input type="number" id="wakeTime" min="0" />
+
+    <label>主観的満足度（1〜5）</label>
+    <select id="satisfaction">
+      <option value="1">1（不満）</option>
+      <option value="2">2</option>
+      <option value="3" selected>3（普通）</option>
+      <option value="4">4</option>
+      <option value="5">5（満足）</option>
+    </select>
+
+    <button onclick="calculateSleepScore()">スコア計算・保存</button>
+    <button onclick="resetInputs()">入力リセット</button>
+    <button onclick="downloadExcel()">Excel出力</button>
+
+    <div class="score" id="result"></div>
+    <canvas id="scoreChart" height="150"></canvas>
+    <table id="historyTable">
+      <thead><tr>
+        <th>日付</th><th>スコア</th><th>レム</th><th>コア</th><th>深い</th><th>覚醒</th><th>満足度</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    function calculateSleepScoreFromData(rem, core, deep, wake, satisfaction, dateOverride = null) {
+      const total = rem + core + deep;
+      if (total === 0) return null;
+
+      let score = 100;
+
+      const deepRatio = deep / total;
+      if (deepRatio >= 0.25 && deepRatio <= 0.35) score += 10;
+      else if (deepRatio < 0.15) score -= 15;
+      else score -= 5;
+
+      const remRatio = rem / total;
+      if (remRatio >= 0.2 && remRatio <= 0.3) score += 5;
+      else if (remRatio < 0.1 || remRatio > 0.4) score -= 10;
+      else score -= 3;
+
+      score -= wake * 1.0;
+      score += (satisfaction - 3) * 5;
+
+      score = Math.max(0, Math.min(100, Math.round(score)));
+
+      const now = new Date();
+      const dateStr = dateOverride || (now.toLocaleDateString() + ' ' + now.toLocaleTimeString());
+      return { date: dateStr, score, rem, core, deep, wake, satisfaction };
+    }
+
+    function calculateSleepScore() {
+      const rem = +document.getElementById("remSleep").value;
+      const core = +document.getElementById("coreSleep").value;
+      const deep = +document.getElementById("deepSleep").value;
+      const wake = +document.getElementById("wakeTime").value;
+      const satisfaction = +document.getElementById("satisfaction").value;
+      const result = document.getElementById("result");
+      if ([rem, core, deep, wake, satisfaction].some(v => isNaN(v))) {
+        result.textContent = "全ての項目を入力してください。"; return;
+      }
+      const entry = calculateSleepScoreFromData(rem, core, deep, wake, satisfaction);
+      if (!entry) {
+        result.textContent = "睡眠が0分ではスコアは計算できません。"; return;
+      }
+      const history = JSON.parse(localStorage.getItem("sleepHistory") || "[]");
+      history.push(entry);
+      localStorage.setItem("sleepHistory", JSON.stringify(history));
+      result.textContent = `あなたの睡眠スコアは ${entry.score} 点です。`;
+      updateHistory(history);
+    }
+
+    function resetInputs() {
+      document.getElementById("remSleep").value = "";
+      document.getElementById("coreSleep").value = "";
+      document.getElementById("deepSleep").value = "";
+      document.getElementById("wakeTime").value = "";
+      document.getElementById("satisfaction").value = "3";
+      document.getElementById("result").textContent = "";
+    }
+
+    function updateHistory(history) {
+      const tbody = document.querySelector("#historyTable tbody");
+      tbody.innerHTML = "";
+      const sorted = history.slice().sort((a,b) => new Date(b.date) - new Date(a.date));
+      sorted.forEach(entry => {
+        const row = document.createElement("tr");
+        row.innerHTML = `<td>${entry.date}</td><td>${entry.score}</td><td>${entry.rem}</td><td>${entry.core}</td><td>${entry.deep}</td><td>${entry.wake}</td><td>${entry.satisfaction}</td>`;
+        tbody.appendChild(row);
+      });
+      renderChart(history);
+    }
+
+    function renderChart(history) {
+      const ctx = document.getElementById("scoreChart").getContext("2d");
+      if (window.sleepChart) window.sleepChart.destroy();
+      const sorted = history.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+      const labels = sorted.map(e => e.date);
+      const data = sorted.map(e => e.score);
+      window.sleepChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: labels,
+          datasets: [{
+            label: "睡眠スコアの推移",
+            data: data,
+            borderWidth: 2,
+            fill: false,
+            tension: 0.3,
+            borderColor: "#4f46e5",
+            pointBackgroundColor: "#6366f1"
+          }]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: {
+              beginAtZero: true,
+              suggestedMax: 100,
+              title: {
+                display: true,
+                text: "スコア"
+              }
+            },
+            x: {
+              title: {
+                display: true,
+                text: "日付"
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function downloadExcel() {
+      const history = JSON.parse(localStorage.getItem("sleepHistory") || "[]");
+      if (history.length === 0) return alert("データがありません。");
+      const worksheet = XLSX.utils.json_to_sheet(history);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "SleepData");
+      XLSX.writeFile(workbook, "sleep_score_data.xlsx");
+    }
+
+    window.onload = () => {
+      let history = JSON.parse(localStorage.getItem("sleepHistory") || "[]");
+      updateHistory(history);
+    };
+  </script>
+</body>
+</html>
